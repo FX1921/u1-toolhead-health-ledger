@@ -33,6 +33,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import zipfile
 from dataclasses import dataclass, field
 
@@ -118,20 +119,31 @@ def _filament_area_mm2(diameter):
     return math.pi * (diameter / 2.0) ** 2
 
 
+def _parse_material_values(comment):
+    sep = "=" if "=" in comment else ":"
+    vals = comment.split(sep, 1)[1].strip().strip(";")
+    parts = [p.strip().strip('"').upper()
+             for p in re.split(r"[;,]", vals) if p.strip()]
+    # drop slicer profile suffixes like "PLA @U1"
+    parts = [p.split("@")[0].strip() for p in parts]
+    if parts and all(len(p) <= 24 for p in parts):
+        return parts
+    return None
+
+
 def _detect_material(comment, current):
     """Slicers annotate filament type in comments, e.g.
     '; filament_type = PLA;PETG-CF;PLA;TPU' (per tool) or
     '; filament: PLA-CF'. Returns list per tool or None."""
     c = comment.lower()
+    # bare '; filament: PLA-CF' / '; filament = PLA-CF' (anchored, so
+    # '; filament used [g] = ...' style stats lines do not match)
+    if re.match(r";\s*filament\s*[:=]", c):
+        return _parse_material_values(comment) or current
     for key in ("filament_type", "filament_settings_id", "material"):
         if key in c and ("=" in c or ":" in c):
-            sep = "=" if "=" in comment else ":"
-            vals = comment.split(sep, 1)[1].strip().strip(";")
-            parts = [p.strip().strip('"').upper()
-                     for p in re.split(r"[;,]", vals) if p.strip()]
-            # drop slicer profile suffixes like "PLA @U1"
-            parts = [p.split("@")[0].strip() for p in parts]
-            if parts and all(len(p) <= 24 for p in parts):
+            parts = _parse_material_values(comment)
+            if parts:
                 return parts
     return current
 
@@ -153,7 +165,16 @@ def parse_gcode(text, name, cfg):
     e_factor = 1.0           # M221 flow override is ignored for wear
     temp = {}                # tool -> current setpoint
     bed_temp = 0.0
+    # Pre-scan comments for material annotations: some slicers put the
+    # config block (incl. filament_type) at the END of the file, after
+    # all extrusion. Seeding from the last annotation means early
+    # extrusion is not mislabelled as the default material; annotations
+    # met during the main pass still override from that point on.
     materials = None         # per-tool list from slicer comments
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith(";"):
+            materials = _detect_material(line, materials)
     est_seconds = 0.0
     m73_minutes = None
     comment_minutes = None
@@ -365,7 +386,10 @@ def _empty_head_dict():
     return {"activations": 0, "extrusion_mm": 0.0, "grams": 0.0,
             "abrasive_grams": 0.0, "high_temp_minutes": 0.0,
             "print_minutes": 0.0, "retractions": 0, "max_temp_c": 0.0,
-            "wear_units": 0.0, "materials": {}}
+            "wear_units": 0.0, "materials": {},
+            # ledger file count when this head was last reset; the
+            # forecast averages wear over files since then only
+            "files_at_reset": 0}
 
 
 def _add_head_dict(slot, hs):
@@ -379,8 +403,23 @@ def _add_head_dict(slot, hs):
 
 
 def save_ledger(path, ledger):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(ledger, f, indent=2, ensure_ascii=False)
+    """Write via a temp file in the same directory + atomic replace,
+    so a crash mid-write never truncates the existing ledger."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".ledger-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(ledger, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------- health
@@ -416,19 +455,26 @@ def health_view(ledger, cfg):
                           for k, v in sorted(slot["materials"].items(),
                                              key=lambda kv: -kv[1])},
             "cleans_due": cleans_due,
-            "est_prints_to_clean": _forecast(ledger, wear,
-                next_clean_at - wear),
-            "est_prints_to_replace": _forecast(ledger, wear,
-                max(0.0, life - wear)),
+            "est_prints_to_clean": _forecast(
+                ledger, wear, next_clean_at - wear,
+                slot.get("files_at_reset", 0)),
+            "est_prints_to_replace": _forecast(
+                ledger, wear, max(0.0, life - wear),
+                slot.get("files_at_reset", 0)),
             "wear_to_next_clean": round(next_clean_at - wear, 1),
             "action": action,
         })
     return rows
 
 
-def _forecast(ledger, wear, remaining):
-    """Estimate prints until a wear threshold, from mean wear/file."""
-    n = max(1, len(ledger.get("files", {})))
+def _forecast(ledger, wear, remaining, files_at_reset=0):
+    """Estimate prints until a wear threshold, from mean wear/file.
+
+    After a nozzle-swap reset the head's wear only covers files added
+    since the reset, so average over those files only -- dividing by
+    the whole ledger history would understate wear/file and overstate
+    the prints remaining."""
+    n = max(1, len(ledger.get("files", {})) - (files_at_reset or 0))
     per_file = wear / n
     if per_file <= 0:
         return None
@@ -443,7 +489,9 @@ def reset_head(ledger, tool, note="nozzle replaced"):
         "date": datetime.date.today().isoformat(),
         "archived_wear_units": round(slot.get("wear_units", 0.0), 1),
         "archived_grams": round(slot.get("grams", 0.0), 1)})
-    ledger["heads"][str(tool)] = _empty_head_dict()
+    fresh = _empty_head_dict()
+    fresh["files_at_reset"] = len(ledger.get("files", {}))
+    ledger["heads"][str(tool)] = fresh
     return ledger
 
 
@@ -471,6 +519,10 @@ def reminders_ics(ledger, cfg):
     """Maintenance reminders as an .ics calendar (import anywhere)."""
     rows = health_view(ledger, cfg)
     today = datetime.date.today()
+    # DTSTAMP is mandatory in RFC 5545 VEVENTs; some calendar apps
+    # reject events without it
+    dtstamp = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0",
              "PRODID:-//U1 Toolhead Health Ledger//EN"]
     for r in rows:
@@ -478,6 +530,7 @@ def reminders_ics(ledger, cfg):
             continue
         lines += ["BEGIN:VEVENT",
                   f"UID:u1-head-t{r['tool']}-{today.isoformat()}@health-ledger",
+                  f"DTSTAMP:{dtstamp}",
                   f"DTSTART;VALUE=DATE:{today.strftime('%Y%m%d')}",
                   f"SUMMARY:U1 T{r['tool']} maintenance: {r['action']}",
                   f"DESCRIPTION:Health {r['health']}% wear {r['wear']} units. "

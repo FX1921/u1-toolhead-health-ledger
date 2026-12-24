@@ -55,7 +55,7 @@ single-extruder tool.
 ```bash
 python3 health_ledger.py sample.gcode --html sample-report.html
 python3 health_ledger.py ~/slices/ --ledger ledger.json --html report.html --csv heads.csv --reminders maintenance.ics
-python3 -m unittest discover -s tests   # 19 tests
+python3 -m unittest discover -s tests   # 26 tests
 ```
 
 Sample output (abridged):
@@ -70,12 +70,15 @@ T3 100.0%  wear  1   0.3 m /  1 g  TPU
 ## Honesty box
 
 Working prototype, verified against the included synthetic sample and
-19 unit tests. I do not own a U1 yet, so it has not been validated on
+26 unit tests. I do not own a U1 yet, so it has not been validated on
 real hardware — it is built on standard G-code conventions
 (T0–T3 tool selection, M104/M109, M73, M82/M83, G92) as used by
 Klipper/Moonraker-class firmware and common slicers. The wear model
 is an engineering estimate with public, adjustable parameters — not a
-measurement of your actual nozzle. Material detection relies on
+measurement of your actual nozzle. Health percentages and the
+prints-remaining forecasts are heuristic estimates derived from that
+model and your mean wear per file, not measured nozzle condition;
+treat them as maintenance reminders, not guarantees. Material detection relies on
 slicer comments; without them PLA density is assumed and labelled as
 such. It is read-only: it never connects to a printer and never
 modifies G-code.
