@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>U1 Toolhead Health Ledger</title>
+<style>
+ body{background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,
+   'Segoe UI',sans-serif;margin:0;padding:32px}
+ h1{font-size:28px;margin:0 0 4px} .sub{color:#94a3b8;margin-bottom:24px}
+ .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+   gap:16px}
+ .card{background:#111827;border:1px solid #1f2937;border-radius:14px;
+   padding:18px}
+ .card header{display:flex;align-items:center;gap:10px}
+ .card h2{font-size:18px;margin:0;flex:1}
+ .dot{width:14px;height:14px;border-radius:50%}
+ .health{font-size:24px;font-weight:700}
+ .bar{height:10px;background:#1f2937;border-radius:5px;margin:14px 0;
+   overflow:hidden} .fill{height:100%;border-radius:5px}
+ .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;
+   margin-bottom:12px}
+ .grid b{display:block;font-size:16px} .grid label{color:#94a3b8;
+   font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+ .mat{display:flex;justify-content:space-between;color:#cbd5e1;
+   font-size:13px;padding:3px 0;border-top:1px dashed #1f2937}
+ .action{margin:14px 0 0;font-weight:600} .action span{display:block;
+   color:#94a3b8;font-weight:400;font-size:12px;margin-top:2px}
+ .warn{color:#fbbf24;font-size:13px;margin-top:4px}
+ footer{color:#64748b;font-size:12px;margin-top:28px;line-height:1.6}
+</style></head><body>
+<h1>U1 Toolhead Health Ledger</h1>
+<div class="sub">1 file(s) in ledger &middot;
+ first to service: <b>T2</b> at 98.1% health</div>
+<div class="cards">
+        <section class="card">
+          <header><span class="dot" style="background:#38bdf8"></span>
+            <h2>Toolhead T0</h2>
+            <span class="health" style="color:#4ade80">99.5%</span></header>
+          <div class="bar"><div class="fill" style="width:99.5%;background:#4ade80"></div></div>
+          <div class="grid">
+            <div><b>5.0 m</b><label>filament</label></div>
+            <div><b>15 g</b><label>extruded</label></div>
+            <div><b>0 g</b><label>abrasive</label></div>
+            <div><b>100</b><label>pickups</label></div>
+            <div><b>0 min</b><label>&ge;260&deg;C</label></div>
+            <div><b>0.1 h</b><label>active time</label></div>
+          </div>
+          <div class="mat"><span>PLA</span><span>15 g</span></div>
+          <p class="action">Healthy -- no action
+            <span>wear 15 / 3000 units
+            &middot; next clean in 485 units</span></p>
+        </section>
+        <section class="card">
+          <header><span class="dot" style="background:#f472b6"></span>
+            <h2>Toolhead T1</h2>
+            <span class="health" style="color:#4ade80">99.6%</span></header>
+          <div class="bar"><div class="fill" style="width:99.6%;background:#4ade80"></div></div>
+          <div class="grid">
+            <div><b>3.5 m</b><label>filament</label></div>
+            <div><b>11 g</b><label>extruded</label></div>
+            <div><b>0 g</b><label>abrasive</label></div>
+            <div><b>100</b><label>pickups</label></div>
+            <div><b>0 min</b><label>&ge;260&deg;C</label></div>
+            <div><b>0.1 h</b><label>active time</label></div>
+          </div>
+          <div class="mat"><span>PETG</span><span>11 g</span></div>
+          <p class="action">Healthy -- no action
+            <span>wear 11 / 3000 units
+            &middot; next clean in 489 units</span></p>
+        </section>
+        <section class="card">
+          <header><span class="dot" style="background:#facc15"></span>
+            <h2>Toolhead T2</h2>
+            <span class="health" style="color:#4ade80">98.1%</span></header>
+          <div class="bar"><div class="fill" style="width:98.1%;background:#4ade80"></div></div>
+          <div class="grid">
+            <div><b>1.7 m</b><label>filament</label></div>
+            <div><b>5 g</b><label>extruded</label></div>
+            <div><b>5 g</b><label>abrasive</label></div>
+            <div><b>100</b><label>pickups</label></div>
+            <div><b>4 min</b><label>&ge;260&deg;C</label></div>
+            <div><b>0.1 h</b><label>active time</label></div>
+          </div>
+          <div class="mat"><span>PLA-CF</span><span>5 g</span></div>
+          <p class="action">Healthy -- no action
+            <span>wear 56 / 3000 units
+            &middot; next clean in 444 units</span></p>
+        </section>
+        <section class="card">
+          <header><span class="dot" style="background:#4ade80"></span>
+            <h2>Toolhead T3</h2>
+            <span class="health" style="color:#4ade80">100.0%</span></header>
+          <div class="bar"><div class="fill" style="width:100.0%;background:#4ade80"></div></div>
+          <div class="grid">
+            <div><b>0.3 m</b><label>filament</label></div>
+            <div><b>1 g</b><label>extruded</label></div>
+            <div><b>0 g</b><label>abrasive</label></div>
+            <div><b>25</b><label>pickups</label></div>
+            <div><b>0 min</b><label>&ge;260&deg;C</label></div>
+            <div><b>0.0 h</b><label>active time</label></div>
+          </div>
+          <div class="mat"><span>TPU</span><span>1 g</span></div>
+          <p class="action">Healthy -- no action
+            <span>wear 1 / 3000 units
+            &middot; next clean in 499 units</span></p>
+        </section></div>
+<h2 style="margin-top:28px">Files analysed this run</h2>
+<ul><li><b>sample.gcode</b> -- 100 layers, ~378 min, 324 tool changes</li></ul>
+<footer>Wear model (public, adjustable): 1 g plain filament = 1 wear unit;
+ abrasive filament (CF/GF/glow/wood/metal) x6;
+ extrusion at &ge;260&deg;C
+ x1.8; nozzle life
+ 3000 units; cleaning every
+ 500 units. Estimate from G-code only --
+ not a measurement of your actual nozzle. Generated by U1 Toolhead
+ Health Ledger (MIT).</footer>
+</body></html>
