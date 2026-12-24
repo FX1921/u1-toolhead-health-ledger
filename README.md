@@ -32,6 +32,15 @@ at hour six.
   excessive tool changes, missing M73 time estimates, very hot beds.
 - Outputs a terminal report and a self-contained dark-theme HTML
   report (no external assets) you can keep or share.
+- **Forecast**: estimated prints remaining until cleaning / nozzle
+  replacement per head, from your mean wear per file.
+- **Exports**: per-head CSV, machine-readable JSON, and maintenance
+  reminders as an importable `.ics` calendar.
+- **Nozzle-swap reset**: `--reset-head N` archives a head's history
+  in the ledger and zeroes it when you fit a fresh nozzle.
+- Batch input: pass files or whole directories (recursive
+  `.gcode`/`.3mf`); firmware retract G10/G11 and Orca/Prusa/Cura-style
+  material comments are understood.
 
 ## Why U1 specifically
 
@@ -45,8 +54,8 @@ single-extruder tool.
 
 ```bash
 python3 health_ledger.py sample.gcode --html sample-report.html
-python3 health_ledger.py ~/slices/*.gcode --ledger ledger.json --html report.html
-python3 -m unittest discover -s tests   # 13 tests
+python3 health_ledger.py ~/slices/ --ledger ledger.json --html report.html --csv heads.csv --reminders maintenance.ics
+python3 -m unittest discover -s tests   # 19 tests
 ```
 
 Sample output (abridged):
@@ -61,7 +70,7 @@ T3 100.0%  wear  1   0.3 m /  1 g  TPU
 ## Honesty box
 
 Working prototype, verified against the included synthetic sample and
-13 unit tests. I do not own a U1 yet, so it has not been validated on
+19 unit tests. I do not own a U1 yet, so it has not been validated on
 real hardware — it is built on standard G-code conventions
 (T0–T3 tool selection, M104/M109, M73, M82/M83, G92) as used by
 Klipper/Moonraker-class firmware and common slicers. The wear model

@@ -24,6 +24,8 @@ you print and watch each head's health score fall over time.
 """
 
 import argparse
+import csv
+import datetime
 import hashlib
 import html
 import json
@@ -51,6 +53,8 @@ DEFAULTS = {
 MATERIAL_DENSITY = {  # g/cm^3, common values
     "PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21,
     "PA": 1.14, "PC": 1.20, "PVA": 1.23, "HIPS": 1.04,
+    "PET": 1.38, "PPS": 1.35, "PEI": 1.27, "BVOH": 1.30, "PP": 0.90,
+    "PEEK": 1.30, "PVB": 1.08, "SBS": 1.01, "SEBS": 1.15,
 }
 ABRASIVE_KEYWORDS = ("CF", "GF", "CARBON", "GLASS", "GLOW", "WOOD",
                      "METAL", "MARBLE", "ABRASIVE", "PA-CF", "PET-CF")
@@ -119,11 +123,16 @@ def _detect_material(comment, current):
     '; filament_type = PLA;PETG-CF;PLA;TPU' (per tool) or
     '; filament: PLA-CF'. Returns list per tool or None."""
     c = comment.lower()
-    if "filament_type" in c and "=" in c:
-        vals = comment.split("=", 1)[1].strip().strip(";")
-        parts = [p.strip().upper() for p in vals.split(";") if p.strip()]
-        if parts:
-            return parts
+    for key in ("filament_type", "filament_settings_id", "material"):
+        if key in c and ("=" in c or ":" in c):
+            sep = "=" if "=" in comment else ":"
+            vals = comment.split(sep, 1)[1].strip().strip(";")
+            parts = [p.strip().strip('"').upper()
+                     for p in re.split(r"[;,]", vals) if p.strip()]
+            # drop slicer profile suffixes like "PLA @U1"
+            parts = [p.split("@")[0].strip() for p in parts]
+            if parts and all(len(p) <= 24 for p in parts):
+                return parts
     return current
 
 
@@ -228,6 +237,11 @@ def parse_gcode(text, name, cfg):
                         if cur_temp >= cfg["high_temp_threshold_c"]:
                             wear *= cfg["high_temp_factor"]
                         hs.wear_units += wear
+        elif cmd == "G10":
+            heads.setdefault(tool, HeadStats(tool)).retractions += 1
+            retract_pending = True
+        elif cmd == "G11":
+            retract_pending = False
         elif cmd == "G90":
             abs_xyz = True
         elif cmd == "G91":
@@ -402,10 +416,90 @@ def health_view(ledger, cfg):
                           for k, v in sorted(slot["materials"].items(),
                                              key=lambda kv: -kv[1])},
             "cleans_due": cleans_due,
+            "est_prints_to_clean": _forecast(ledger, wear,
+                next_clean_at - wear),
+            "est_prints_to_replace": _forecast(ledger, wear,
+                max(0.0, life - wear)),
             "wear_to_next_clean": round(next_clean_at - wear, 1),
             "action": action,
         })
     return rows
+
+
+def _forecast(ledger, wear, remaining):
+    """Estimate prints until a wear threshold, from mean wear/file."""
+    n = max(1, len(ledger.get("files", {})))
+    per_file = wear / n
+    if per_file <= 0:
+        return None
+    return round(remaining / per_file, 1)
+
+
+def reset_head(ledger, tool, note="nozzle replaced"):
+    """Archive a head's history and zero it (after nozzle swap)."""
+    slot = ledger["heads"].get(str(tool), _empty_head_dict())
+    ledger.setdefault("history", []).append({
+        "tool": tool, "note": note,
+        "date": datetime.date.today().isoformat(),
+        "archived_wear_units": round(slot.get("wear_units", 0.0), 1),
+        "archived_grams": round(slot.get("grams", 0.0), 1)})
+    ledger["heads"][str(tool)] = _empty_head_dict()
+    return ledger
+
+
+def csv_report(ledger, cfg):
+    rows = health_view(ledger, cfg)
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["tool", "health_pct", "wear_units", "grams", "metres",
+                "abrasive_grams", "activations", "high_temp_minutes",
+                "print_hours", "retractions", "max_temp_c", "materials",
+                "est_prints_to_clean", "est_prints_to_replace", "action"])
+    for r in rows:
+        w.writerow([r["tool"], r["health"], r["wear"], r["grams"],
+                    r["metres"], r["abrasive_grams"], r["activations"],
+                    r["high_temp_minutes"], r["print_hours"],
+                    r["retractions"], r["max_temp_c"],
+                    ";".join(f"{k}:{v}g" for k, v in r["materials"].items()),
+                    r["est_prints_to_clean"], r["est_prints_to_replace"],
+                    r["action"]])
+    return buf.getvalue()
+
+
+def reminders_ics(ledger, cfg):
+    """Maintenance reminders as an .ics calendar (import anywhere)."""
+    rows = health_view(ledger, cfg)
+    today = datetime.date.today()
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0",
+             "PRODID:-//U1 Toolhead Health Ledger//EN"]
+    for r in rows:
+        if r["action"].startswith("Healthy"):
+            continue
+        lines += ["BEGIN:VEVENT",
+                  f"UID:u1-head-t{r['tool']}-{today.isoformat()}@health-ledger",
+                  f"DTSTART;VALUE=DATE:{today.strftime('%Y%m%d')}",
+                  f"SUMMARY:U1 T{r['tool']} maintenance: {r['action']}",
+                  f"DESCRIPTION:Health {r['health']}% wear {r['wear']} units. "
+                  f"Est. prints to clean: {r['est_prints_to_clean']}, "
+                  f"to replace: {r['est_prints_to_replace']}.",
+                  "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def expand_inputs(paths):
+    """Files and/or directories (recursive .gcode/.3mf)."""
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            for root, _dirs, files in os.walk(p):
+                for f in sorted(files):
+                    if f.lower().endswith((".gcode", ".3mf")):
+                        out.append(os.path.join(root, f))
+        else:
+            out.append(p)
+    return out
 
 
 # ---------------------------------------------------------------- output
@@ -549,6 +643,11 @@ def main(argv=None):
     p.add_argument("--abrasive-factor", type=float)
     p.add_argument("--high-temp", type=float,
                    help="high-temperature threshold in C")
+    p.add_argument("--csv", help="write per-head CSV report here")
+    p.add_argument("--reminders", help="write maintenance .ics here")
+    p.add_argument("--json-report", help="write machine-readable JSON here")
+    p.add_argument("--reset-head", type=int, metavar="N",
+                   help="archive+zero head N in the ledger (nozzle swap)")
     args = p.parse_args(argv)
 
     cfg = dict(DEFAULTS)
@@ -562,16 +661,35 @@ def main(argv=None):
         cfg["high_temp_threshold_c"] = args.high_temp
 
     reports = []
-    for path in args.files:
+    for path in expand_inputs(args.files):
         text = extract_gcode(path)
         reports.append(parse_gcode(text, os.path.basename(path), cfg))
 
     ledger = load_ledger(args.ledger, cfg)
+    if args.reset_head is not None:
+        if not args.ledger:
+            p.error("--reset-head requires --ledger")
+        reset_head(ledger, args.reset_head)
+        print(f"T{args.reset_head} archived and reset in ledger.")
     added, skipped = merge_into_ledger(ledger, reports)
     if args.ledger:
         save_ledger(args.ledger, ledger)
 
     print(text_report(ledger, reports, cfg, added, skipped))
+    if args.csv:
+        with open(args.csv, "w", encoding="utf-8", newline="") as f:
+            f.write(csv_report(ledger, cfg))
+        print(f"CSV report: {args.csv}")
+    if args.reminders:
+        with open(args.reminders, "w", encoding="utf-8", newline="") as f:
+            f.write(reminders_ics(ledger, cfg))
+        print(f"Reminders: {args.reminders}")
+    if args.json_report:
+        with open(args.json_report, "w", encoding="utf-8") as f:
+            json.dump({"heads": health_view(ledger, cfg),
+                       "files_in_ledger": len(ledger["files"])},
+                      f, indent=2, ensure_ascii=False)
+        print(f"JSON report: {args.json_report}")
     if args.html:
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(html_report(ledger, reports, cfg))
